@@ -121,4 +121,16 @@ private:
   docker::DockerAPI docker_api;
 };
 
+/** True when the container env has WOLF_CAPTURE_INPUT=1 (game reads only a captured pad). */
+bool env_requests_input_capture(const std::vector<std::string> &env);
+
+/**
+ * Shell command that exposes a plugged device inside the container. With input capture,
+ * joystick nodes are created root-only (0600) so the game can never open the raw pad;
+ * the root capture helper re-emits it.
+ */
+std::string plug_device_command(const std::map<std::string, std::string> &udev_ev,
+                                const std::string &udev_msg,
+                                bool capture_input);
+
 } // namespace wolf::core::docker

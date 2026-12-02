@@ -14,6 +14,31 @@ void create_udev_hw_files(std::filesystem::path base_hw_db_path,
   }
 }
 
+bool env_requests_input_capture(const std::vector<std::string> &env) {
+  return std::find(env.begin(), env.end(), "WOLF_CAPTURE_INPUT=1") != env.end();
+}
+
+std::string plug_device_command(const std::map<std::string, std::string> &udev_ev,
+                                const std::string &udev_msg,
+                                bool capture_input) {
+  auto devname = udev_ev.find("DEVNAME");
+  if (devname == udev_ev.end()) {
+    return fmt::format("fake-udev -m {}", udev_msg);
+  }
+  auto field = [&udev_ev](const char *key) {
+    auto it = udev_ev.find(key);
+    return it == udev_ev.end() ? std::string{} : it->second;
+  };
+  auto joystick = udev_ev.find("ID_INPUT_JOYSTICK");
+  if (capture_input && joystick != udev_ev.end() && joystick->second == "1") {
+    // Born root-only: a chmod after mknod would leave a window where the game opens the raw pad.
+    return fmt::format("mkdir -p /dev/input && mknod -m 600 {} c {} {} && fake-udev -m {}",
+                       devname->second, field("MAJOR"), field("MINOR"), udev_msg);
+  }
+  return fmt::format("mkdir -p /dev/input && mknod {} c {} {} && chmod 777 {} && fake-udev -m {}",
+                     devname->second, field("MAJOR"), field("MINOR"), devname->second, udev_msg);
+}
+
 /**
  * @brief returns the major number associated with the requested device type (if found)
  * Internally will read /proc/devices line by line and return the first match
@@ -190,6 +215,7 @@ void RunDocker::run(std::string_view session_id,
                              .devices = devices,
                              .env = full_env};
 
+  const bool capture_input = env_requests_input_capture(full_env);
   if (auto docker_container = docker_api.create(new_container, final_json_opts)) {
     auto container_id = docker_container->id;
     docker_api.start_by_id(container_id);
@@ -262,18 +288,8 @@ void RunDocker::run(std::string_view session_id,
           }
 
           for (auto udev_ev : device_ev->get().udev_events) {
-            std::string cmd;
             std::string udev_msg = base64_encode(map_to_string(udev_ev));
-            if (udev_ev.count("DEVNAME") == 0) {
-              cmd = fmt::format("fake-udev -m {}", udev_msg);
-            } else {
-              cmd = fmt::format("mkdir -p /dev/input && mknod {} c {} {} && chmod 777 {} && fake-udev -m {}",
-                                udev_ev["DEVNAME"],
-                                udev_ev["MAJOR"],
-                                udev_ev["MINOR"],
-                                udev_ev["DEVNAME"],
-                                udev_msg);
-            }
+            std::string cmd = plug_device_command(udev_ev, udev_msg, capture_input);
             logs::log(logs::debug, "[DOCKER] Executing command: {}", cmd);
             docker_api.exec(container_id, {"/bin/bash", "-c", cmd}, "root");
           }

@@ -21,6 +21,22 @@
 using Catch::Matchers::Contains;
 using Catch::Matchers::Equals;
 
+TEST_CASE("Captured input containers get root-only joystick nodes", "[DOCKER-PLUG]") {
+  using namespace wolf::core::docker;
+  REQUIRE(env_requests_input_capture({"RUN_SWAY=1", "WOLF_CAPTURE_INPUT=1"}));
+  REQUIRE_FALSE(env_requests_input_capture({"WOLF_CAPTURE_INPUT=0"}));
+
+  std::map<std::string, std::string> pad = {
+      {"DEVNAME", "/dev/input/event19"}, {"MAJOR", "13"}, {"MINOR", "83"}, {"ID_INPUT_JOYSTICK", "1"}};
+  REQUIRE(plug_device_command(pad, "MSG", true) ==
+          "mkdir -p /dev/input && mknod -m 600 /dev/input/event19 c 13 83 && fake-udev -m MSG");
+  REQUIRE(plug_device_command(pad, "MSG", false).find("chmod 777 /dev/input/event19") != std::string::npos);
+
+  std::map<std::string, std::string> mouse = {{"DEVNAME", "/dev/input/event20"}, {"MAJOR", "13"}, {"MINOR", "84"}};
+  REQUIRE(plug_device_command(mouse, "MSG", true).find("chmod 777 /dev/input/event20") != std::string::npos);
+  REQUIRE(plug_device_command({{"ACTION", "add"}}, "MSG", true) == "fake-udev -m MSG");
+}
+
 TEST_CASE("Docker stop has a bounded transport timeout", "[DOCKER-TIMEOUT]") {
   docker::init();
   const auto path = "/tmp/wolf-docker-hang-" + std::to_string(getpid()) + ".sock";
