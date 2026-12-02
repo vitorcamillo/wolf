@@ -101,14 +101,30 @@ void UnixSocketServer::endpoint_Apps(const HTTPRequest &req, std::shared_ptr<Uni
 void UnixSocketServer::endpoint_AddApp(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
   auto app = rfl::json::read<rfl::Reflector<events::App>::ReflType>(req.body);
   if (app) {
+    auto new_app = rfl::Reflector<events::App>::to(app.value(), this->state_->app_state->event_bus);
+    if (new_app.video_producer_buffer_caps.empty()) {
+      // Apps added through the API (launcher, desktop registration, ...) can't know the buffer caps
+      // of this host GPU. Inherit them from the apps parsed from config.toml, otherwise the video
+      // producer pipeline is rendered as "! , width=..." and gst_parse_launch fails.
+      if (auto moonlight_profile = state::get_moonlight_profile(this->state_->app_state->config)) {
+        immer::vector<immer::box<events::App>> config_apps = moonlight_profile.value()->apps->load();
+        if (!config_apps.empty()) {
+          new_app.video_producer_buffer_caps = config_apps.front()->video_producer_buffer_caps;
+        }
+      }
+      if (new_app.video_producer_buffer_caps.empty()) {
+        logs::log(logs::warning, "[API] No producer buffer caps available for app: {}", new_app.base.title);
+      }
+    }
+
     auto profiles = state_->app_state->config->profiles->load().get();
     state::update_profiles(
         state_->app_state->config,
         profiles | //
-            ranges::views::transform([app = app.value(), this](const immer::box<events::Profile> &profile) {
+            ranges::views::transform([app = std::move(new_app), this](const immer::box<events::Profile> &profile) {
               if (profile->id == events::MOONLIGHT_PROFILE_ID) {
                 profile->apps->update([app, this](auto &apps) {
-                  return apps.push_back(rfl::Reflector<events::App>::to(app, this->state_->app_state->event_bus));
+                  return apps.push_back(immer::box<events::App>(app));
                 });
               }
               return profile;

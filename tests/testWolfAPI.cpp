@@ -277,6 +277,10 @@ TEST_CASE("APPs APIs", "[API]") {
   REQUIRE(moonlight_profile);
   immer::vector<immer::box<events::App>> wolf_apps = moonlight_profile.value()->apps->load();
   REQUIRE(wolf_apps.at(2)->base.title == "Test app");
+  // Apps added through the API can't know the host buffer caps: they must inherit them from the
+  // apps parsed out of config.toml, otherwise the video producer pipeline is built without caps.
+  REQUIRE(!wolf_apps.at(2)->video_producer_buffer_caps.empty());
+  REQUIRE(wolf_apps.at(2)->video_producer_buffer_caps == wolf_apps.at(0)->video_producer_buffer_caps);
 
   // Test that we can remove an app
   auto app_delete = AppDeleteRequest{.id = "test"};
